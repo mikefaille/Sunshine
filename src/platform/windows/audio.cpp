@@ -872,6 +872,15 @@ namespace platf::audio {
   class audio_control_t: public ::platf::audio_control_t {
   public:
     /**
+     * @brief Construct a Windows audio controller with the requested keep-default policy.
+     *
+     * @param keep_default Whether host default audio state must remain untouched.
+     */
+    explicit audio_control_t(bool keep_default = false) noexcept:
+        ::platf::audio_control_t(keep_default) {
+    }
+
+    /**
      * @brief Query host and virtual sink names available to Sunshine.
      *
      * @return Host and virtual sink names when the backend can report them.
@@ -885,7 +894,7 @@ namespace platf::audio {
         if (!device) {
           // Keep-default with a configured sink does not need a default: capture that
           // endpoint directly, but only when it resolves to an active device right now.
-          if (config::audio.keep_default_sink && !config::audio.sink.empty() && get_sink_device(config::audio.sink)) {
+          if (keep_default_sink() && !config::audio.sink.empty() && get_sink_device(config::audio.sink)) {
             BOOST_LOG(warning) << "No default audio device available; capturing configured sink ["sv << config::audio.sink << ']';
             sink.host = config::audio.sink;
             return sink;
@@ -900,7 +909,7 @@ namespace platf::audio {
       }
 
       // Keep-default routing never selects the virtual sink, so skip its discovery.
-      if (config::audio.keep_default_sink) {
+      if (keep_default_sink()) {
         return sink;
       }
 
@@ -1160,7 +1169,7 @@ namespace platf::audio {
      * @return True when the reassertion callback may be installed.
      */
     [[nodiscard]] bool should_install_default_callback(std::string_view sink) const {
-      return static_cast<bool>(extract_virtual_sink_info(sink)) && !config::audio.keep_default_sink;
+      return static_cast<bool>(extract_virtual_sink_info(sink)) && !keep_default_sink();
     }
 
     /**
@@ -1169,7 +1178,7 @@ namespace platf::audio {
      * @return False in hands-off modes that never touch the host default.
      */
     [[nodiscard]] bool should_reset_default_device() const noexcept {
-      return !config::audio.keep_default_sink;
+      return !keep_default_sink();
     }
 
     /**
@@ -1178,10 +1187,11 @@ namespace platf::audio {
      * Installing a driver reconfigures the audio subsystem (device arrival makes
      * Windows re-evaluate defaults), which keep-default sessions must not trigger.
      *
+     * @param install_requested Whether driver installation is enabled in configuration.
      * @return False in hands-off modes that never touch the host audio graph.
      */
-    [[nodiscard]] bool should_install_steam_drivers() const noexcept {
-      return !config::audio.keep_default_sink && config::audio.install_steam_drivers;
+    [[nodiscard]] bool should_install_steam_drivers(bool install_requested) const noexcept {
+      return !keep_default_sink() && install_requested;
     }
 
     /**
@@ -1450,7 +1460,7 @@ namespace platf::audio {
      */
     template<typename CreateInstance = decltype(&CoCreateInstance)>
     int init(const CreateInstance &create_instance = &CoCreateInstance) {
-      if (!config::audio.keep_default_sink) {
+      if (!keep_default_sink()) {
         auto status = create_instance(
           CLSID_CPolicyConfigClient,
           nullptr,
@@ -1557,19 +1567,22 @@ namespace platf::audio {
     /**
      * @brief Exercise controller initialization with a supplied COM factory.
      * @param create_instance Factory providing or rejecting the requested interfaces.
+     * @param keep_default Whether host default audio state must remain untouched.
      * @return Status from controller initialization.
      */
-    int initialize_audio_control(const std::function<std::remove_pointer_t<decltype(&CoCreateInstance)>> &create_instance) {
-      audio_control_t control;
+    int initialize_audio_control(const std::function<std::remove_pointer_t<decltype(&CoCreateInstance)>> &create_instance, bool keep_default = false) {
+      audio_control_t control {keep_default};
       return control.init(create_instance);
     }
 
     /**
      * @brief Exercise sink discovery without initializing Windows policy interfaces.
+     * @param device_enum Device enumerator supplied by the test.
+     * @param keep_default Whether host default audio state must remain untouched.
      * @return Sinks reported by the production controller for the current configuration.
      */
-    std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum) {
-      audio_control_t control;
+    std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum, bool keep_default = false) {
+      audio_control_t control {keep_default};
       device_enum->AddRef();
       control.device_enum.reset(device_enum);
       return control.sink_info();
@@ -1581,7 +1594,7 @@ namespace platf::audio {
      * @return Status from the production NVI sink selector.
      */
     int set_keep_default_sink(const std::string &sink) {
-      audio_control_t control;
+      audio_control_t control {true};
       control.reset_default_device();
       return control.select_sink(sink, platf::sink_route_mode_e::capture_only);
     }
@@ -1591,7 +1604,7 @@ namespace platf::audio {
      * @return True when the backend captures without changing the host default.
      */
     bool keep_default_supported() {
-      audio_control_t control;
+      audio_control_t control {true};
       return control.supports_keep_default_sink();
     }
 
@@ -1601,7 +1614,7 @@ namespace platf::audio {
      * @return Sink recorded for direct capture, or empty when recording failed.
      */
     std::string capture_assigned_sink(const std::string &sink) {
-      audio_control_t control;
+      audio_control_t control {true};
       if (control.select_sink(sink, platf::sink_route_mode_e::capture_only)) {
         return {};
       }
@@ -1615,11 +1628,8 @@ namespace platf::audio {
      * @return True when the production guard installs the reassertion callback.
      */
     bool installs_default_callback(const std::string &sink, bool keep_default) {
-      audio_control_t control;
-      auto previous_keep = std::exchange(config::audio.keep_default_sink, keep_default);
-      bool installed = control.should_install_default_callback(sink);
-      config::audio.keep_default_sink = previous_keep;
-      return installed;
+      audio_control_t control {keep_default};
+      return control.should_install_default_callback(sink);
     }
 
     /**
@@ -1628,11 +1638,8 @@ namespace platf::audio {
      * @return True when the production guard permits resetting the default device.
      */
     bool resets_default_device(bool keep_default) {
-      audio_control_t control;
-      auto previous_keep = std::exchange(config::audio.keep_default_sink, keep_default);
-      bool resets = control.should_reset_default_device();
-      config::audio.keep_default_sink = previous_keep;
-      return resets;
+      audio_control_t control {keep_default};
+      return control.should_reset_default_device();
     }
 
     /**
@@ -1642,13 +1649,8 @@ namespace platf::audio {
      * @return True when the production guard permits installing the Steam drivers.
      */
     bool installs_steam_drivers(bool keep_default, bool install_requested) {
-      audio_control_t control;
-      auto previous_keep = std::exchange(config::audio.keep_default_sink, keep_default);
-      auto previous_install = std::exchange(config::audio.install_steam_drivers, install_requested);
-      bool installs = control.should_install_steam_drivers();
-      config::audio.keep_default_sink = previous_keep;
-      config::audio.install_steam_drivers = previous_install;
-      return installs;
+      audio_control_t control {keep_default};
+      return control.should_install_steam_drivers(install_requested);
     }
 
     /**
@@ -1657,10 +1659,8 @@ namespace platf::audio {
      * Surviving this call proves the guard returns before touching policy or enumerator.
      */
     void reset_with_keep_default() {
-      audio_control_t control;
-      auto previous_keep = std::exchange(config::audio.keep_default_sink, true);
+      audio_control_t control {true};
       control.reset_default_device();
-      config::audio.keep_default_sink = previous_keep;
     }
 
     /**
@@ -1781,8 +1781,8 @@ namespace platf {
     return std::nullopt;
   }
 
-  std::unique_ptr<audio_control_t> audio_control() {
-    auto control = std::make_unique<audio::audio_control_t>();
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
+    auto control = std::make_unique<audio::audio_control_t>(keep_default);
 
     if (control->init()) {
       return nullptr;
@@ -1790,7 +1790,7 @@ namespace platf {
 
     // Install Steam Streaming Speakers if needed. We do this during audio_control() to ensure
     // the sink information returned includes the new Steam Streaming Speakers device.
-    if (control->should_install_steam_drivers() && !control->find_device_id(control->match_steam_speakers())) {
+    if (control->should_install_steam_drivers(config::audio.install_steam_drivers) && !control->find_device_id(control->match_steam_speakers())) {
       // This is best effort. Don't fail if it doesn't work.
       control->install_steam_audio_drivers();
     }
@@ -1808,7 +1808,7 @@ namespace platf {
 
     // If Steam Streaming Speakers are currently the default audio device,
     // change the default to something else (if another device is available).
-    audio::audio_control_t audio_ctrl;
+    audio::audio_control_t audio_ctrl {config::audio.keep_default_sink};
     if (audio_ctrl.init() == 0) {
       audio_ctrl.reset_default_device();
     }

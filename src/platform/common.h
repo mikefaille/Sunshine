@@ -951,6 +951,24 @@ namespace platf {
   class audio_control_t {
   public:
     /**
+     * @brief Construct an audio controller with the requested keep-default policy.
+     *
+     * @param keep_default Whether host default audio state must remain untouched.
+     */
+    explicit audio_control_t(bool keep_default = false) noexcept:
+        keep_default_ {keep_default} {
+    }
+
+    /**
+     * @brief Report whether this controller was constructed in keep-default mode.
+     *
+     * @return True when host default audio state must remain untouched.
+     */
+    [[nodiscard]] bool keep_default_sink() const noexcept {
+      return keep_default_;
+    }
+
+    /**
      * @brief Update the sink value on the backend.
      *
      * @param sink Audio sink name to route or capture.
@@ -1050,6 +1068,7 @@ namespace platf {
     virtual ~audio_control_t() = default;
 
   private:
+    bool keep_default_ = false;  ///< Whether host default audio state must remain untouched.
     mutable std::mutex capture_state_mutex_;  ///< Guards `recorded_sink_` against concurrent sessions.
     std::string recorded_sink_;  ///< Sink recorded for later consumption in microphone(), possibly empty.
   };
@@ -1112,9 +1131,10 @@ namespace platf {
   /**
    * @brief Create the platform audio controller.
    *
+   * @param keep_default Whether host default audio state must remain untouched.
    * @return Platform audio controller, or nullptr when audio control is unavailable.
    */
-  std::unique_ptr<audio_control_t> audio_control();
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default = false);
 
   /**
    * @brief Get the display_t instance for the given hwdevice_type.

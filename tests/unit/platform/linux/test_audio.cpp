@@ -196,28 +196,25 @@ TEST(LinuxAudioCallbackTest, GetMonitorNameReturnsEmptyWhenOperationUnavailable)
 
 namespace {
   /**
-   * @brief Restore the keep_default_sink setting when a test scope ends.
+   * @brief Restore the configured audio sink when a test scope ends.
    */
-  class keep_default_sink_guard_t {
+  class audio_sink_guard_t {
   public:
     /**
-     * @brief Save the current keep-default audio settings.
+     * @brief Save the current configured audio sink.
      */
-    keep_default_sink_guard_t():
-        original_keep_ {config::audio.keep_default_sink},
+    audio_sink_guard_t():
         original_sink_ {config::audio.sink} {
     }
 
     /**
-     * @brief Restore the saved keep-default audio settings.
+     * @brief Restore the saved configured audio sink.
      */
-    ~keep_default_sink_guard_t() {
-      config::audio.keep_default_sink = original_keep_;
+    ~audio_sink_guard_t() {
       config::audio.sink = original_sink_;
     }
 
   private:
-    bool original_keep_;  ///< keep_default_sink value present before the test changed the setting.
     std::string original_sink_;  ///< audio_sink value present before the test changed the setting.
   };
 
@@ -324,14 +321,12 @@ namespace {
 }  // namespace
 
 TEST(KeepDefaultSinkAudioTest, CaptureSinkKeepsHostDefaultSink) {
-  keep_default_sink_guard_t guard;
-  config::audio.keep_default_sink = true;
-
-  auto control = platf::audio_control();
+  auto control = platf::audio_control(true);
   if (!control) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
   }
 
+  ASSERT_TRUE(control->keep_default_sink());
   ASSERT_TRUE(control->supports_keep_default_sink());
 
   auto before = control->sink_info();
@@ -355,11 +350,10 @@ TEST(KeepDefaultSinkAudioTest, CaptureSinkKeepsHostDefaultSink) {
  * explicitly names one of the Sunshine null sinks.
  */
 TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
-  keep_default_sink_guard_t guard;
-  config::audio.keep_default_sink = true;
+  audio_sink_guard_t guard;
   config::audio.sink.clear();
 
-  auto control = platf::audio_control();
+  auto control = platf::audio_control(true);
   if (!control) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
   }
@@ -390,8 +384,7 @@ TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
  * @brief Keep-default with a pinned Sunshine null sink must create only that layout.
  */
 TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
-  keep_default_sink_guard_t guard;
-  config::audio.keep_default_sink = true;
+  audio_sink_guard_t guard;
 
   const auto preexisting = list_sunshine_null_sinks();
   if (!preexisting.has_value() || !preexisting->empty()) {
@@ -400,7 +393,7 @@ TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
 
   for (const char *pinned : {"sink-sunshine-stereo", "sink-sunshine-surround51", "sink-sunshine-surround71"}) {
     config::audio.sink = pinned;
-    auto control = platf::audio_control();
+    auto control = platf::audio_control(true);
     if (!control) {
       GTEST_SKIP() << "PulseAudio is unavailable in this environment";
     }
@@ -424,10 +417,9 @@ TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
  * @brief Keep-default mode must fail closed instead of falling back to the default capture source.
  */
 TEST(KeepDefaultSinkAudioTest, InvalidSinkFailsClosedInMicrophone) {
-  keep_default_sink_guard_t guard;
-  config::audio.keep_default_sink = true;
+  audio_sink_guard_t guard;
 
-  auto control = platf::audio_control();
+  auto control = platf::audio_control(true);
   if (!control) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
   }
@@ -441,7 +433,7 @@ TEST(KeepDefaultSinkAudioTest, InvalidSinkFailsClosedInMicrophone) {
 }
 
 TEST(NullSinkOwnershipTest, AdoptedSinksSurvivePeerTeardown) {
-  auto first = platf::audio_control();
+  auto first = platf::audio_control(false);
   if (!first) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
   }
@@ -454,7 +446,7 @@ TEST(NullSinkOwnershipTest, AdoptedSinksSurvivePeerTeardown) {
   // sinks it didn't create (previously this yanked routed streams back to
   // the host default on every disconnect).
   {
-    auto second = platf::audio_control();
+    auto second = platf::audio_control(false);
     ASSERT_TRUE(second) << "PulseAudio rejected a second control connection";
     auto second_sink = second->sink_info();
     ASSERT_TRUE(second_sink.has_value());

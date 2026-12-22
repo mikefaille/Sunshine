@@ -80,6 +80,15 @@ namespace platf {
 
   public:
     /**
+     * @brief Construct a macOS audio controller with the requested keep-default policy.
+     *
+     * @param keep_default Whether host default audio state must remain untouched.
+     */
+    explicit macos_audio_control_t(bool keep_default = false) noexcept:
+        audio_control_t(keep_default) {
+    }
+
+    /**
      * @brief Update the sink value on the backend.
      *
      * @param sink Audio sink name to route or capture.
@@ -187,8 +196,8 @@ namespace platf {
     return sinks;
   }
 
-  std::unique_ptr<audio_control_t> audio_control() {
-    return std::make_unique<macos_audio_control_t>();
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
+    return std::make_unique<macos_audio_control_t>(keep_default);
   }
 
 #ifdef SUNSHINE_TESTS

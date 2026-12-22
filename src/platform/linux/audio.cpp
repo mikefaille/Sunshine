@@ -330,6 +330,15 @@ namespace platf {
       };
 
     public:
+      /**
+       * @brief Construct a PulseAudio controller with the requested keep-default policy.
+       *
+       * @param keep_default Whether host default audio state must remain untouched.
+       */
+      explicit server_t(bool keep_default = false) noexcept:
+          audio_control_t(keep_default) {
+      }
+
       loop_t loop;  ///< PulseAudio threaded mainloop instance.
       ctx_t ctx;  ///< PulseAudio threaded mainloop context.
 
@@ -586,7 +595,7 @@ namespace platf {
         // Keep-default captures the configured (or host) monitor directly, so avoid
         // creating new virtual sinks that would clutter the graph. When the user
         // explicitly pinned one of the Sunshine null sinks, create only that layout.
-        if (!config::audio.keep_default_sink) {
+        if (!keep_default_sink()) {
           ensure_sink(index.stereo, stereo_name, speaker::map_stereo.data(), static_cast<int>(speaker::map_stereo.size()), "stereo", nullcount);
           ensure_sink(index.surround51, surround51_name, speaker::map_surround51.data(), static_cast<int>(speaker::map_surround51.size()), "surround-51", nullcount);
           ensure_sink(index.surround71, surround71_name, speaker::map_surround71.data(), static_cast<int>(speaker::map_surround71.size()), "surround-71", nullcount);
@@ -706,7 +715,7 @@ namespace platf {
         }
 
         const auto monitor_name = get_monitor_name(sink_name);
-        if (config::audio.keep_default_sink && !sink_name.empty() && monitor_name.empty()) {
+        if (keep_default_sink() && !sink_name.empty() && monitor_name.empty()) {
           BOOST_LOG(error) << "Couldn't resolve monitor source for sink ["sv << sink_name
                            << "] in keep-default mode; refusing to fall back to default capture source"sv;
           return nullptr;
@@ -895,11 +904,8 @@ namespace platf {
     return sinks;
   }
 
-  /**
-   * @brief Create the platform audio controller.
-   */
-  std::unique_ptr<audio_control_t> audio_control() {
-    auto audio = std::make_unique<pa::server_t>();
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
+    auto audio = std::make_unique<pa::server_t>(keep_default);
 
     if (audio->init()) {
       return nullptr;

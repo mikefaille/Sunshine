@@ -6,6 +6,7 @@
 #include "../tests_common.h"
 
 // standard includes
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 // lib includes
 #include <boost/process/v1.hpp>
@@ -859,6 +861,23 @@ namespace {
     app.working_dir = SUNSHINE_SOURCE_DIR;
     return proc::proc_t {boost::this_process::environment(), {std::move(app)}};
   }
+
+  /**
+   * @brief Build a two-app process manager for app-switch lease tests.
+   *
+   * @return Process manager containing placebo app IDs 42 and 43.
+   */
+  proc::proc_t make_two_app_lease_test_proc() {
+    proc::ctx_t first {};
+    first.id = "42";
+    first.name = "LeaseTestFirst";
+    first.working_dir = SUNSHINE_SOURCE_DIR;
+    proc::ctx_t second {};
+    second.id = "43";
+    second.name = "LeaseTestSecond";
+    second.working_dir = SUNSHINE_SOURCE_DIR;
+    return proc::proc_t {boost::this_process::environment(), {std::move(first), std::move(second)}};
+  }
 }  // namespace
 
 TEST(ProcessAudioLeaseTest, ExecuteHoldsAudioLeaseUntilTerminate) {
@@ -875,12 +894,15 @@ TEST(ProcessAudioLeaseTest, ExecuteHoldsAudioLeaseUntilTerminate) {
   );
 
   auto process = make_lease_test_proc();
-  auto lease = shared_ctx.ref();
-  ASSERT_EQ(construct_count, 1);
+  auto acquire = [&shared_ctx]() {
+    return shared_ctx.ref();
+  };
+  ASSERT_EQ(construct_count, 0);
   ASSERT_EQ(destruct_count, 0);
 
-  EXPECT_EQ(process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), std::move(lease)), 0);
+  EXPECT_EQ(process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), acquire), 0);
   EXPECT_EQ(process.running(), 42);
+  EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(destruct_count, 0);
 
   process.terminate();
@@ -888,6 +910,115 @@ TEST(ProcessAudioLeaseTest, ExecuteHoldsAudioLeaseUntilTerminate) {
 }
 
 TEST(ProcessAudioLeaseTest, ExecuteReleasesAudioLeaseWhenAppNotFound) {
+  int acquire_calls = 0;
+  auto process = make_lease_test_proc();
+  auto acquire = [&acquire_calls]() -> audio::audio_ctx_ref_t {
+    ++acquire_calls;
+    return {};
+  };
+
+  EXPECT_EQ(process.execute(999, std::make_shared<rtsp_stream::launch_session_t>(), acquire), 404);
+  EXPECT_EQ(acquire_calls, 0);
+}
+
+TEST(ProcessAudioLeaseTest, ExecuteReleasesAudioLeaseWhenCommandFailsToSpawn) {
+  int construct_count = 0;
+  int destruct_count = 0;
+  auto shared_ctx = safe::make_shared<audio::audio_ctx_t>(
+    [&construct_count](audio::audio_ctx_t &) {
+      ++construct_count;
+      return 0;
+    },
+    [&destruct_count](audio::audio_ctx_t &) {
+      ++destruct_count;
+    }
+  );
+
+  auto process = make_lease_test_proc("sunshine-nonexistent-audio-lease-command");
+  auto acquire = [&shared_ctx]() {
+    return shared_ctx.ref();
+  };
+
+  EXPECT_EQ(process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), acquire), -1);
+  EXPECT_EQ(process.running(), 0);
+  EXPECT_EQ(construct_count, 1);
+  EXPECT_EQ(destruct_count, 1);
+}
+
+TEST(ProcessAudioLeaseTest, ExecuteReleasesPreviousLeaseBeforeAcquiringNext) {
+  int construct_count = 0;
+  int destruct_count = 0;
+  auto shared_ctx = safe::make_shared<audio::audio_ctx_t>(
+    [&construct_count](audio::audio_ctx_t &) {
+      ++construct_count;
+      return 0;
+    },
+    [&destruct_count](audio::audio_ctx_t &) {
+      ++destruct_count;
+    }
+  );
+
+  auto process = make_two_app_lease_test_proc();
+  ASSERT_EQ(
+    process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), [&shared_ctx]() {
+      return shared_ctx.ref();
+    }),
+    0
+  );
+  ASSERT_EQ(construct_count, 1);
+  ASSERT_EQ(destruct_count, 0);
+
+  ASSERT_EQ(
+    process.execute(43, std::make_shared<rtsp_stream::launch_session_t>(), [&shared_ctx, &destruct_count]() {
+      EXPECT_EQ(destruct_count, 1);
+      return shared_ctx.ref();
+    }),
+    0
+  );
+  EXPECT_EQ(construct_count, 2);
+  EXPECT_EQ(destruct_count, 1);
+
+  process.terminate();
+  EXPECT_EQ(destruct_count, 2);
+}
+
+TEST(ProcessAudioLeaseTest, ConcurrentLeaseHolderReleaseDestructsOnce) {
+  std::atomic<int> destruct_count {0};
+  auto shared_ctx = safe::make_shared<audio::audio_ctx_t>(
+    [](audio::audio_ctx_t &) {
+      return 0;
+    },
+    [&destruct_count](audio::audio_ctx_t &) {
+      ++destruct_count;
+    }
+  );
+
+  constexpr int iterations = 100;
+  constexpr int worker_count = 4;
+
+  for (int i = 0; i < iterations; ++i) {
+    proc::audio_lease_holder_t holder;
+    holder.replace(shared_ctx.ref());
+
+    std::atomic<bool> start {false};
+    std::vector<std::jthread> workers;
+    workers.reserve(worker_count);
+    for (int w = 0; w < worker_count; ++w) {
+      workers.emplace_back([&start, &holder]() {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        holder.release();
+      });
+    }
+    start.store(true, std::memory_order_release);
+    workers.clear();
+
+    ASSERT_EQ(destruct_count.load(), i + 1);
+  }
+}
+
+TEST(ProcessAudioLeaseTest, RepeatedTerminateReleasesAudioLeaseOnce) {
   int destruct_count = 0;
   auto shared_ctx = safe::make_shared<audio::audio_ctx_t>(
     [](audio::audio_ctx_t &) {
@@ -899,12 +1030,21 @@ TEST(ProcessAudioLeaseTest, ExecuteReleasesAudioLeaseWhenAppNotFound) {
   );
 
   auto process = make_lease_test_proc();
-  auto lease = shared_ctx.ref();
-  EXPECT_EQ(process.execute(999, std::make_shared<rtsp_stream::launch_session_t>(), std::move(lease)), 404);
+  auto acquire = [&shared_ctx]() {
+    return shared_ctx.ref();
+  };
+
+  ASSERT_EQ(process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), acquire), 0);
+  EXPECT_EQ(destruct_count, 0);
+
+  process.terminate();
+  EXPECT_EQ(destruct_count, 1);
+
+  process.terminate();
   EXPECT_EQ(destruct_count, 1);
 }
 
-TEST(ProcessAudioLeaseTest, ExecuteReleasesAudioLeaseWhenCommandFailsToSpawn) {
+TEST(ProcessAudioLeaseTest, AudioLeaseHolderMoveTransfersOwnershipSafely) {
   int destruct_count = 0;
   auto shared_ctx = safe::make_shared<audio::audio_ctx_t>(
     [](audio::audio_ctx_t &) {
@@ -915,9 +1055,35 @@ TEST(ProcessAudioLeaseTest, ExecuteReleasesAudioLeaseWhenCommandFailsToSpawn) {
     }
   );
 
-  auto process = make_lease_test_proc("sunshine-nonexistent-audio-lease-command");
-  auto lease = shared_ctx.ref();
-  EXPECT_EQ(process.execute(42, std::make_shared<rtsp_stream::launch_session_t>(), std::move(lease)), -1);
-  EXPECT_EQ(process.running(), 0);
+  {
+    proc::audio_lease_holder_t first;
+    first.replace(shared_ctx.ref());
+    proc::audio_lease_holder_t second {std::move(first)};
+    EXPECT_EQ(destruct_count, 0);
+
+    proc::audio_lease_holder_t third;
+    third.replace(shared_ctx.ref());
+    third = std::move(second);
+    // `shared_ctx` still has one active reference held by `third`, so it stays alive until scope exit.
+    EXPECT_EQ(destruct_count, 0);
+
+    int second_destruct_count = 0;
+    auto other_ctx = safe::make_shared<audio::audio_ctx_t>(
+      [](audio::audio_ctx_t &) {
+        return 0;
+      },
+      [&second_destruct_count](audio::audio_ctx_t &) {
+        ++second_destruct_count;
+      }
+    );
+    proc::audio_lease_holder_t replacement;
+    replacement.replace(other_ctx.ref());
+    third = std::move(replacement);
+    EXPECT_EQ(destruct_count, 1);
+    EXPECT_EQ(second_destruct_count, 0);
+    third.release();
+    EXPECT_EQ(second_destruct_count, 1);
+  }
+
   EXPECT_EQ(destruct_count, 1);
 }

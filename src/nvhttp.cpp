@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -1461,12 +1462,14 @@ namespace nvhttp {
     }
 
     if (appid > 0) {
-      audio::audio_ctx_ref_t audio_lease;
+      std::function<audio::audio_ctx_ref_t()> acquire_audio_lease;
       if (audio::should_acquire_virtual_sink_lease(config::audio.stream, config::audio.keep_default_sink, config::audio.sink)) {
-        BOOST_LOG(info) << "Pre-acquiring virtual audio sink lease for ["sv << config::audio.sink << ']';
-        audio_lease = audio::get_audio_ctx_ref();
+        acquire_audio_lease = [sink = config::audio.sink]() {
+          BOOST_LOG(info) << "Pre-acquiring virtual audio sink lease for ["sv << sink << ']';
+          return audio::get_audio_ctx_ref();
+        };
       }
-      auto err = proc::proc.execute((int) appid, launch_session, std::move(audio_lease));
+      auto err = proc::proc.execute((int) appid, launch_session, std::move(acquire_audio_lease));
       if (err) {
         tree.put("root.<xmlattr>.status_code", err);
         tree.put("root.<xmlattr>.status_message", "Failed to start the specified application");

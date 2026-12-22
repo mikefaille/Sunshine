@@ -13,6 +13,8 @@
 #endif
 
 // standard includes
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 
@@ -83,6 +85,76 @@ namespace proc {
   };
 
   /**
+   * @brief Thread-safe, movable owner for an optional audio context lease.
+   *
+   * `safe::shared_t<T>::ptr_t::release()` is not safe to invoke concurrently on
+   * the same `ptr_t` instance. This wrapper serializes hand-off under an
+   * internal mutex and destroys the previous lease after unlocking so teardown
+   * callbacks never run while holding the mutex.
+   */
+  class audio_lease_holder_t {
+  public:
+    audio_lease_holder_t() = default;
+    audio_lease_holder_t(const audio_lease_holder_t &) = delete;
+    audio_lease_holder_t &operator=(const audio_lease_holder_t &) = delete;
+
+    /**
+     * @brief Move-construct from another holder, transferring its active lease.
+     *
+     * @param other Source holder left empty after the move.
+     */
+    audio_lease_holder_t(audio_lease_holder_t &&other) noexcept {
+      std::lock_guard lock {other.mutex_};
+      lease_ = std::move(other.lease_);
+    }
+
+    /**
+     * @brief Move-assign from another holder, releasing any replaced lease outside the lock.
+     *
+     * @param other Source holder left empty after the move.
+     * @return Reference to this holder.
+     */
+    audio_lease_holder_t &operator=(audio_lease_holder_t &&other) noexcept {
+      if (this == &other) {
+        return *this;
+      }
+      audio::audio_ctx_ref_t incoming;
+      {
+        std::lock_guard lock {other.mutex_};
+        incoming = std::move(other.lease_);
+      }
+      replace(std::move(incoming));
+      return *this;
+    }
+
+    /**
+     * @brief Replace the active lease and release any previous lease outside the mutex.
+     *
+     * @param lease New lease to hold, or an empty reference to clear it.
+     */
+    void replace(audio::audio_ctx_ref_t lease) noexcept {
+      audio::audio_ctx_ref_t previous;
+      {
+        std::lock_guard lock {mutex_};
+        previous = std::move(lease_);
+        lease_ = std::move(lease);
+      }
+      // `previous` destructs outside `mutex_`, releasing the old context once.
+    }
+
+    /**
+     * @brief Release the active lease outside the mutex, if any.
+     */
+    void release() noexcept {
+      replace({});
+    }
+
+  private:
+    std::mutex mutex_;  ///< Serializes concurrent access to `lease_`.
+    audio::audio_ctx_ref_t lease_;  ///< Active audio context lease, or empty.
+  };
+
+  /**
    * @brief Tracks launched child processes and terminates them during shutdown.
    */
   class proc_t {
@@ -109,10 +181,10 @@ namespace proc {
      *
      * @param app_id App ID.
      * @param launch_session Launch session.
-     * @param audio_lease Optional audio context lease held until the launched app terminates.
+     * @param acquire_audio_lease Optional callback invoked after tearing down any prior app and validating `app_id` to acquire an audio context lease for the new app's lifetime.
      * @return Process exit code or launch error status.
      */
-    int execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, audio::audio_ctx_ref_t audio_lease = {});
+    int execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, std::function<audio::audio_ctx_ref_t()> acquire_audio_lease = {});
 
     /**
      * @return `_app_id` if a process is running, otherwise returns `0`
@@ -188,7 +260,7 @@ namespace proc {
     file_t _pipe;
     std::vector<cmd_t>::const_iterator _app_prep_it;
     std::vector<cmd_t>::const_iterator _app_prep_begin;
-    audio::audio_ctx_ref_t _audio_lease;  ///< Optional audio context lease held for the launched app's lifetime.
+    audio_lease_holder_t _audio_lease;  ///< Optional audio context lease held for the launched app's lifetime.
   };
 
   /**

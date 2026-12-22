@@ -213,7 +213,7 @@ namespace proc {
     return true;
   }
 
-  int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, audio::audio_ctx_ref_t audio_lease) {
+  int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, std::function<audio::audio_ctx_ref_t()> acquire_audio_lease) {
     // Ensure starting from a clean slate
     terminate();
 
@@ -227,7 +227,6 @@ namespace proc {
     }
 
     _app_id = app_id;
-    _audio_lease = std::move(audio_lease);
     _app = *iter;
     _app_prep_begin = std::begin(_app.prep_cmds);
     _app_prep_it = _app_prep_begin;
@@ -277,6 +276,10 @@ namespace proc {
     auto fg = util::fail_guard([this]() {
       terminate();
     });
+
+    if (acquire_audio_lease) {
+      _audio_lease.replace(acquire_audio_lease());
+    }
 
     for (; _app_prep_it != std::end(_app.prep_cmds); ++_app_prep_it) {
       auto &cmd = *_app_prep_it;
@@ -422,9 +425,7 @@ namespace proc {
       display_device::revert_configuration();
     }
 
-    if (_audio_lease) {
-      _audio_lease.release();
-    }
+    _audio_lease.release();
 
     _app_id = -1;
   }

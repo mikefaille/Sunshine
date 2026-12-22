@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 // local includes
+#include "audio.h"
 #include "config.h"
 #include "platform/common.h"
 #include "rtsp.h"
@@ -108,9 +109,10 @@ namespace proc {
      *
      * @param app_id App ID.
      * @param launch_session Launch session.
+     * @param audio_lease Optional audio context lease held until the launched app terminates.
      * @return Process exit code or launch error status.
      */
-    int execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session);
+    int execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, audio::audio_ctx_ref_t audio_lease = {});
 
     /**
      * @return `_app_id` if a process is running, otherwise returns `0`
@@ -186,6 +188,7 @@ namespace proc {
     file_t _pipe;
     std::vector<cmd_t>::const_iterator _app_prep_it;
     std::vector<cmd_t>::const_iterator _app_prep_begin;
+    audio::audio_ctx_ref_t _audio_lease;  ///< Optional audio context lease held for the launched app's lifetime.
   };
 
   /**

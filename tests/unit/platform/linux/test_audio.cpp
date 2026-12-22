@@ -11,6 +11,7 @@
   // standard includes
   #include <algorithm>
   #include <chrono>
+  #include <optional>
   #include <string>
   #include <vector>
 
@@ -228,6 +229,69 @@ namespace {
   }
 
   /**
+   * @brief List any Sunshine null sinks currently in the PulseAudio graph without loading modules.
+   *
+   * Read-only introspection through a private connection: unlike
+   * audio_control_t::sink_info(), it never loads modules, so it establishes
+   * the graph state before and after calling into the backend.
+   *
+   * @return Names beginning with `sink-sunshine-`, or `std::nullopt` when the graph cannot be queried.
+   */
+  std::optional<std::vector<std::string>> list_sunshine_null_sinks() {
+    util::safe_ptr<pa_mainloop, &pa_mainloop_free> loop {pa_mainloop_new()};
+    if (!loop) {
+      return std::nullopt;
+    }
+    util::safe_ptr<pa_context, &pa_context_unref> ctx {
+      pa_context_new(pa_mainloop_get_api(loop.get()), "sunshine-test-sink-probe")
+    };
+    if (!ctx || pa_context_connect(ctx.get(), nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
+      return std::nullopt;
+    }
+
+    int status = 0;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      const auto state = pa_context_get_state(ctx.get());
+      if (state == PA_CONTEXT_READY) {
+        break;
+      }
+      if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED) {
+        return std::nullopt;
+      }
+      pa_mainloop_iterate(loop.get(), 1, &status);
+    }
+    if (pa_context_get_state(ctx.get()) != PA_CONTEXT_READY) {
+      return std::nullopt;
+    }
+
+    sink_name_probe_t probe {};
+    safe::alarm_raw_t<int> done;
+    probe.done = &done;
+    util::safe_ptr<pa_operation, &pa_operation_unref> op {
+      pa_context_get_sink_info_list(ctx.get(), collect_sink_name, &probe)
+    };
+    if (!op) {
+      return std::nullopt;
+    }
+
+    for (int attempt = 0; attempt < 100 && !done.wait_for(std::chrono::milliseconds {10}); ++attempt) {
+      pa_mainloop_iterate(loop.get(), 1, &status);
+    }
+    if (!done.status().has_value()) {
+      return std::nullopt;
+    }
+
+    pa_context_disconnect(ctx.get());
+    std::vector<std::string> sunshine_sinks;
+    for (auto &name : probe.names) {
+      if (name.rfind("sink-sunshine-", 0) == 0) {
+        sunshine_sinks.push_back(std::move(name));
+      }
+    }
+    return sunshine_sinks;
+  }
+
+  /**
    * @brief Whether any Sunshine null sink is currently in the PulseAudio graph.
    *
    * Read-only introspection through a private connection: unlike
@@ -238,53 +302,8 @@ namespace {
    *         cannot be queried (fail closed: skip the strong assertion).
    */
   bool sunshine_null_sinks_preexist() {
-    util::safe_ptr<pa_mainloop, &pa_mainloop_free> loop {pa_mainloop_new()};
-    if (!loop) {
-      return true;
-    }
-    util::safe_ptr<pa_context, &pa_context_unref> ctx {
-      pa_context_new(pa_mainloop_get_api(loop.get()), "sunshine-test-sink-probe")
-    };
-    if (!ctx || pa_context_connect(ctx.get(), nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-      return true;
-    }
-
-    int status = 0;
-    for (int attempt = 0; attempt < 100; ++attempt) {
-      const auto state = pa_context_get_state(ctx.get());
-      if (state == PA_CONTEXT_READY) {
-        break;
-      }
-      if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED) {
-        return true;
-      }
-      pa_mainloop_iterate(loop.get(), 1, &status);
-    }
-    if (pa_context_get_state(ctx.get()) != PA_CONTEXT_READY) {
-      return true;
-    }
-
-    sink_name_probe_t probe {};
-    safe::alarm_raw_t<int> done;
-    probe.done = &done;
-    util::safe_ptr<pa_operation, &pa_operation_unref> op {
-      pa_context_get_sink_info_list(ctx.get(), collect_sink_name, &probe)
-    };
-    if (!op) {
-      return true;
-    }
-
-    for (int attempt = 0; attempt < 100 && !done.wait_for(std::chrono::milliseconds {10}); ++attempt) {
-      pa_mainloop_iterate(loop.get(), 1, &status);
-    }
-    if (!done.status().has_value()) {
-      return true;
-    }
-
-    pa_context_disconnect(ctx.get());
-    return std::any_of(probe.names.begin(), probe.names.end(), [](const std::string &name) {
-      return name.rfind("sink-sunshine-", 0) == 0;
-    });
+    const auto sinks = list_sunshine_null_sinks();
+    return !sinks.has_value() || !sinks->empty();
   }
 }  // namespace
 
@@ -349,6 +368,40 @@ TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
   ASSERT_TRUE(after.has_value());
   EXPECT_EQ(after->host, baseline->host);
   EXPECT_EQ(after->null.has_value(), baseline->null.has_value());
+}
+
+/**
+ * @brief Keep-default with a pinned Sunshine null sink must create only that layout.
+ */
+TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
+  keep_default_sink_guard_t guard;
+  config::audio.keep_default_sink = true;
+
+  const auto preexisting = list_sunshine_null_sinks();
+  if (!preexisting.has_value() || !preexisting->empty()) {
+    GTEST_SKIP() << "PulseAudio unavailable or Sunshine null sinks already exist";
+  }
+
+  for (const char *pinned : {"sink-sunshine-stereo", "sink-sunshine-surround51", "sink-sunshine-surround71"}) {
+    config::audio.sink = pinned;
+    auto control = platf::audio_control();
+    if (!control) {
+      GTEST_SKIP() << "PulseAudio is unavailable in this environment";
+    }
+
+    const auto info = control->sink_info();
+    ASSERT_TRUE(info.has_value()) << "pinned: " << pinned;
+    EXPECT_FALSE(info->null.has_value()) << "pinned: " << pinned;
+
+    const auto active = list_sunshine_null_sinks();
+    ASSERT_TRUE(active.has_value()) << "pinned: " << pinned;
+    EXPECT_EQ(*active, (std::vector<std::string> {pinned})) << "pinned: " << pinned;
+
+    control.reset();
+    const auto after = list_sunshine_null_sinks();
+    ASSERT_TRUE(after.has_value()) << "pinned: " << pinned;
+    EXPECT_TRUE(after->empty()) << "pinned: " << pinned;
+  }
 }
 
 TEST(NullSinkOwnershipTest, AdoptedSinksSurvivePeerTeardown) {

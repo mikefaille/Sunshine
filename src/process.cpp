@@ -213,7 +213,7 @@ namespace proc {
     return true;
   }
 
-  int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
+  int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session, audio::audio_ctx_ref_t audio_lease) {
     // Ensure starting from a clean slate
     terminate();
 
@@ -227,6 +227,7 @@ namespace proc {
     }
 
     _app_id = app_id;
+    _audio_lease = std::move(audio_lease);
     _app = *iter;
     _app_prep_begin = std::begin(_app.prep_cmds);
     _app_prep_it = _app_prep_begin;
@@ -419,6 +420,10 @@ namespace proc {
 #endif
 
       display_device::revert_configuration();
+    }
+
+    if (_audio_lease) {
+      _audio_lease.release();
     }
 
     _app_id = -1;

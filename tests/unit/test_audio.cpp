@@ -840,3 +840,29 @@ TEST(BaseSinkRecordTest, RestoreSwapsBackWithoutRecording) {
   EXPECT_EQ(control.restore_sink("hw-default"), 0);
   EXPECT_EQ(control.recorded_sink(), "recorded-sink");
 }
+
+static_assert(is_sunshine_virtual_sink(virtual_sink_stereo));
+static_assert(is_sunshine_virtual_sink(virtual_sink_surround51));
+static_assert(is_sunshine_virtual_sink(virtual_sink_surround71));
+static_assert(!is_sunshine_virtual_sink("alsa_output.pci-0000_00_1f.3.analog-stereo"));
+static_assert(!is_sunshine_virtual_sink(""));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_stereo));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround51));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround71));
+static_assert(!should_acquire_virtual_sink_lease(false, true, virtual_sink_stereo));
+static_assert(!should_acquire_virtual_sink_lease(true, false, virtual_sink_stereo));
+static_assert(!should_acquire_virtual_sink_lease(true, true, "custom-sink"));
+
+/**
+ * @brief Pre-launch virtual-sink lease eligibility matches the pinned Sunshine null sinks.
+ */
+TEST(VirtualSinkLeaseTest, IdentifiesVirtualSinksAndLeaseEligibility) {
+  EXPECT_TRUE(is_sunshine_virtual_sink("sink-sunshine-stereo"));
+  EXPECT_TRUE(is_sunshine_virtual_sink("sink-sunshine-surround51"));
+  EXPECT_TRUE(is_sunshine_virtual_sink("sink-sunshine-surround71"));
+  EXPECT_FALSE(is_sunshine_virtual_sink("custom-sink"));
+  EXPECT_TRUE(should_acquire_virtual_sink_lease(true, true, "sink-sunshine-stereo"));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(false, true, "sink-sunshine-stereo"));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, false, "sink-sunshine-stereo"));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, true, "custom-sink"));
+}

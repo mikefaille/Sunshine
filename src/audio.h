@@ -100,6 +100,46 @@ namespace audio {
   };
 
   /**
+   * @brief Canonical PulseAudio/PipeWire null sink names created by Sunshine.
+   */
+  inline constexpr std::string_view virtual_sink_stereo {"sink-sunshine-stereo"};  ///< Stereo null sink name.
+  inline constexpr std::string_view virtual_sink_surround51 {"sink-sunshine-surround51"};  ///< 5.1 null sink name.
+  inline constexpr std::string_view virtual_sink_surround71 {"sink-sunshine-surround71"};  ///< 7.1 null sink name.
+
+  /**
+   * @brief Return whether a sink name refers to one of Sunshine's managed virtual null sinks.
+   *
+   * @param sink Configured or enumerated sink name.
+   * @return True when `sink` matches one of the three canonical `sink-sunshine-*` names.
+   */
+  [[nodiscard]] constexpr bool is_sunshine_virtual_sink(std::string_view sink) noexcept {
+    return sink == virtual_sink_stereo ||
+           sink == virtual_sink_surround51 ||
+           sink == virtual_sink_surround71;
+  }
+
+  /**
+   * @brief Decide whether app launch should pre-acquire a virtual-sink audio lease.
+   *
+   * Pre-warming the pinned `sink-sunshine-*` sink before spawning the application
+   * avoids the launch race where the app starts before RTSP audio capture creates
+   * the sink, and keeps the sink alive across transient client disconnects until
+   * the application exits.
+   *
+   * @param stream_audio Value of `config::audio.stream`.
+   * @param keep_default_requested Value of `config::audio.keep_default_sink`.
+   * @param config_sink Value of `config::audio.sink`.
+   * @return True when app launch should acquire and hold an audio context lease.
+   */
+  [[nodiscard]] constexpr bool should_acquire_virtual_sink_lease(
+    bool stream_audio,
+    bool keep_default_requested,
+    std::string_view config_sink
+  ) noexcept {
+    return stream_audio && keep_default_requested && is_sunshine_virtual_sink(config_sink);
+  }
+
+  /**
    * @brief Startup sink behavior resolved for one capture session.
    */
   enum class sink_action_e : std::uint8_t {

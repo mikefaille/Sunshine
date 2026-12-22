@@ -25,6 +25,7 @@
 #include <Simple-Web-Server/server_http.hpp>
 
 // local includes
+#include "audio.h"
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
@@ -1460,7 +1461,12 @@ namespace nvhttp {
     }
 
     if (appid > 0) {
-      auto err = proc::proc.execute((int) appid, launch_session);
+      audio::audio_ctx_ref_t audio_lease;
+      if (audio::should_acquire_virtual_sink_lease(config::audio.stream, config::audio.keep_default_sink, config::audio.sink)) {
+        BOOST_LOG(info) << "Pre-acquiring virtual audio sink lease for ["sv << config::audio.sink << ']';
+        audio_lease = audio::get_audio_ctx_ref();
+      }
+      auto err = proc::proc.execute((int) appid, launch_session, std::move(audio_lease));
       if (err) {
         tree.put("root.<xmlattr>.status_code", err);
         tree.put("root.<xmlattr>.status_message", "Failed to start the specified application");

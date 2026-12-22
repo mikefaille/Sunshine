@@ -521,6 +521,22 @@ namespace platf {
       }
 
       /**
+       * @brief Create only the single Sunshine null sink matching a pinned sink name.
+       *
+       * @param pinned_sink Configured sink name to match against the managed layouts.
+       * @param nullcount Running count of Sunshine virtual sinks present.
+       */
+      void ensure_pinned_sink(std::string_view pinned_sink, int &nullcount) {
+        if (pinned_sink == stereo_name) {
+          ensure_sink(index.stereo, stereo_name, speaker::map_stereo.data(), static_cast<int>(speaker::map_stereo.size()), "stereo", nullcount);
+        } else if (pinned_sink == surround51_name) {
+          ensure_sink(index.surround51, surround51_name, speaker::map_surround51.data(), static_cast<int>(speaker::map_surround51.size()), "surround-51", nullcount);
+        } else if (pinned_sink == surround71_name) {
+          ensure_sink(index.surround71, surround71_name, speaker::map_surround71.data(), static_cast<int>(speaker::map_surround71.size()), "surround-71", nullcount);
+        }
+      }
+
+      /**
        * @brief Query host and virtual sink names available to Sunshine.
        *
        * @return Host and virtual sink names when the backend can report them.
@@ -568,14 +584,14 @@ namespace platf {
         sink.host = sink_name;
 
         // Keep-default captures the configured (or host) monitor directly, so avoid
-        // creating new virtual sinks that would clutter the graph. Still ensure them
-        // when the user explicitly pinned one of the Sunshine null sinks.
-        const std::string &pinned_sink = config::audio.sink;
-        const bool pinned_virtual_sink = pinned_sink == stereo_name || pinned_sink == surround51_name || pinned_sink == surround71_name;
-        if (!config::audio.keep_default_sink || pinned_virtual_sink) {
+        // creating new virtual sinks that would clutter the graph. When the user
+        // explicitly pinned one of the Sunshine null sinks, create only that layout.
+        if (!config::audio.keep_default_sink) {
           ensure_sink(index.stereo, stereo_name, speaker::map_stereo.data(), static_cast<int>(speaker::map_stereo.size()), "stereo", nullcount);
           ensure_sink(index.surround51, surround51_name, speaker::map_surround51.data(), static_cast<int>(speaker::map_surround51.size()), "surround-51", nullcount);
           ensure_sink(index.surround71, surround71_name, speaker::map_surround71.data(), static_cast<int>(speaker::map_surround71.size()), "surround-71", nullcount);
+        } else {
+          ensure_pinned_sink(config::audio.sink, nullcount);
         }
 
         if (sink_name.empty()) {

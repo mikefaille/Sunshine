@@ -7,7 +7,7 @@ describe('isConfigBoolEnabled', () => {
     expect(isConfigBoolEnabled(value)).toBe(true)
   })
 
-  it.each([false, 0, 'disabled', 'false', 'no', 'off', '0', '', undefined, null])('treats %s as disabled', value => {
+  it.each([false, 0, 'disabled', 'false', 'no', 'off', '0', 'off1', '10', '', undefined, null])('treats %s as disabled', value => {
     expect(isConfigBoolEnabled(value)).toBe(false)
   })
 })

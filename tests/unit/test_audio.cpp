@@ -420,7 +420,7 @@ TEST(NviSelectSinkTest, ConcurrentSnapshotSafety) {
   std::mutex witness_mutex;
   std::set<std::string, std::less<>> written;
 
-  auto writer = [&](int id) {
+  auto writer = [&witness_mutex, &written, &control](int id) {
     for (int i = 0; i < iterations; ++i) {
       const std::string sink = std::format("sink-{}-{}", id, i);
       {

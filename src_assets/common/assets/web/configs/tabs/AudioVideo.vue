@@ -14,6 +14,8 @@ const props = defineProps({
   config: Object,
 })
 
+const KEEP_DEFAULT_SINK_PLATFORMS = ['windows', 'linux', 'freebsd', 'macos']
+
 const config = ref(props.config)
 const sinks = ref(null)
 const devices = computed(() => {
@@ -110,7 +112,8 @@ onMounted(async () => {
     ></Checkbox>
 
     <!-- Keep Default Sink -->
-    <Checkbox class="mb-3"
+    <Checkbox v-if="KEEP_DEFAULT_SINK_PLATFORMS.includes(platform)"
+              class="mb-3"
               id="keep_default_sink"
               locale-prefix="config"
               v-model="config.keep_default_sink"

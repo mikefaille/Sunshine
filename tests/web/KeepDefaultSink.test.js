@@ -48,6 +48,16 @@ describe('keep default sink configuration', () => {
     wrapper.unmount()
   })
 
+  it.each(['unknown', 'sunos', 'openbsd'])('hides the checkbox on unsupported platform %s', platform => {
+    const { wrapper } = mountAudioVideo(platform)
+    expect(wrapper.find('#keep_default_sink').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('rejects an empty platform string in AudioVideo', () => {
+    expect(() => mountAudioVideo('')).toThrow(TypeError)
+  })
+
   it('provides the standard documentation table and a working configuration shortcut', () => {
     const section = configDocumentation.split('### keep_default_sink\n')[1].split('\n### ')[0]
     // Doxygen emits configuration headings as h2 and gives tables this class.

@@ -252,7 +252,7 @@
     "encoder_software": "Software",
     "encoders": "Encoders",
     "keep_default_sink": "Keep Default Sink",
-    "keep_default_sink_desc": "Capture the selected audio sink without changing the host default sink. Supported on Linux, Windows, and macOS; backends without support keep the previous swap behavior.",
+    "keep_default_sink_desc": "Capture the selected audio sink without changing the host default sink. Supported on Linux, FreeBSD, Windows, and macOS; backends without support keep the previous swap behavior.",
     "external_ip": "External IP",
     "external_ip_desc": "If no external IP address is given, Sunshine will automatically detect external IP",
     "fec_percentage": "FEC Percentage",

@@ -652,20 +652,29 @@ namespace platf {
               BOOST_LOG(error) << "Couldn't get pulseaudio sink info for ["sv << sink_name
                                << "]: "sv << pa_strerror(pa_context_errno(callback_ctx));
               alarm->ring(-1);
+              return;
             }
 
             alarm->ring(0);
             return;
           }
 
-          monitor_name = sink_info->monitor_source_name;
+          if (sink_info->monitor_source_name) {
+            monitor_name = sink_info->monitor_source_name;
+          }
         };
 
         op_t sink_op {pa_context_get_sink_info_by_name(ctx.get(), sink_name.c_str(), cb<pa_sink_info *>, &sink_f)};
+        if (!sink_op) {
+          BOOST_LOG(error) << "Couldn't create pulseaudio sink info operation for ["sv << sink_name
+                           << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
+          return {};
+        }
 
         alarm->wait();
-        // No need to check status. If it failed just return default name.
-        BOOST_LOG(info) << "Found default monitor by name: "sv << monitor_name;
+        if (!monitor_name.empty()) {
+          BOOST_LOG(info) << "Found default monitor by name: "sv << monitor_name;
+        }
         return monitor_name;
       }
 
@@ -696,7 +705,14 @@ namespace platf {
           sink_name = get_default_sink_name();
         }
 
-        return ::platf::microphone(channels, sample_rate, frame_size, get_monitor_name(sink_name));
+        const auto monitor_name = get_monitor_name(sink_name);
+        if (config::audio.keep_default_sink && !sink_name.empty() && monitor_name.empty()) {
+          BOOST_LOG(error) << "Couldn't resolve monitor source for sink ["sv << sink_name
+                           << "] in keep-default mode; refusing to fall back to default capture source"sv;
+          return nullptr;
+        }
+
+        return ::platf::microphone(channels, sample_rate, frame_size, monitor_name);
       }
 
       bool is_sink_available(const std::string &sink) override {
@@ -799,6 +815,29 @@ namespace platf {
         sinks.try_emplace(sink.name, sink.description && *sink.description ? sink.description : sink.name);
       }
     }
+
+#ifdef SUNSHINE_TESTS
+    namespace tests {
+      /**
+       * @brief Exercise `server_t::get_monitor_name()` against an unconnected PulseAudio context.
+       *
+       * @param sink_name Sink name requested from the unconnected context.
+       * @return Resolved monitor source name, expected to be empty without stalling.
+       */
+      std::string monitor_name_without_connected_context(const std::string &sink_name) {
+        server_t server;
+        server.loop.reset(pa_mainloop_new());
+        if (!server.loop) {
+          return {};
+        }
+        server.ctx.reset(pa_context_new(pa_mainloop_get_api(server.loop.get()), "sunshine-test-unconnected"));
+        if (!server.ctx) {
+          return {};
+        }
+        return server.get_monitor_name(sink_name);
+      }
+    }  // namespace tests
+#endif
   }  // namespace pa
 
   std::optional<audio_sink_map_t> audio_sinks() {

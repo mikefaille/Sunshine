@@ -42,6 +42,15 @@ namespace platf {
      * @param userdata Alarm receiving the translated result.
      */
     void success_cb(pa_context *, int status, void *userdata);
+
+    namespace tests {
+      /**
+       * @brief Exercise `server_t::get_monitor_name()` against an unconnected PulseAudio context.
+       * @param sink_name Sink name to look up.
+       * @return Monitor name, expected to be empty without stalling.
+       */
+      std::string monitor_name_without_connected_context(const std::string &sink_name);
+    }  // namespace tests
   }  // namespace pa
 }  // namespace platf
 
@@ -176,6 +185,13 @@ TEST(LinuxAudioCallbackTest, TranslatesSuccessAndFailureWithoutContext) {
     ASSERT_TRUE(alarm.status().has_value());
     EXPECT_EQ(*alarm.status(), status == 0 ? 1 : 0);
   }
+}
+
+/**
+ * @brief Null PulseAudio sink-info operations must return empty immediately instead of stalling.
+ */
+TEST(LinuxAudioCallbackTest, GetMonitorNameReturnsEmptyWhenOperationUnavailable) {
+  EXPECT_EQ(platf::pa::tests::monitor_name_without_connected_context("sink-sunshine-stereo"), "");
 }
 
 namespace {
@@ -402,6 +418,26 @@ TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
     ASSERT_TRUE(after.has_value()) << "pinned: " << pinned;
     EXPECT_TRUE(after->empty()) << "pinned: " << pinned;
   }
+}
+
+/**
+ * @brief Keep-default mode must fail closed instead of falling back to the default capture source.
+ */
+TEST(KeepDefaultSinkAudioTest, InvalidSinkFailsClosedInMicrophone) {
+  keep_default_sink_guard_t guard;
+  config::audio.keep_default_sink = true;
+
+  auto control = platf::audio_control();
+  if (!control) {
+    GTEST_SKIP() << "PulseAudio is unavailable in this environment";
+  }
+
+  config::audio.sink = "sunshine-test-nonexistent-sink";
+  EXPECT_EQ(control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
+
+  config::audio.sink.clear();
+  ASSERT_EQ(control->select_sink("sunshine-test-nonexistent-sink", platf::sink_route_mode_e::capture_only), 0);
+  EXPECT_EQ(control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
 }
 
 TEST(NullSinkOwnershipTest, AdoptedSinksSurvivePeerTeardown) {

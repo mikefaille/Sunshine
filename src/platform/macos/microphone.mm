@@ -4,7 +4,6 @@
  */
 // local includes
 #include "src/audio.h"
-#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/platform/macos/av_audio.h"
@@ -80,12 +79,13 @@ namespace platf {
 
   public:
     /**
-     * @brief Construct a macOS audio controller with the requested keep-default policy.
+     * @brief Construct a macOS audio controller with the requested keep-default policy and configured sink.
      *
      * @param keep_default Whether host default audio state must remain untouched.
+     * @param configured_sink Configured `audio_sink` value, possibly empty.
      */
-    explicit macos_audio_control_t(bool keep_default = false) noexcept:
-        audio_control_t(keep_default) {
+    explicit macos_audio_control_t(bool keep_default = false, std::string configured_sink = {}) noexcept:
+        audio_control_t(keep_default, std::move(configured_sink)) {
     }
 
     /**
@@ -129,7 +129,8 @@ namespace platf {
       mic->av_audio_capture.hostAudioEnabled = host_audio_enabled ? YES : NO;
       BOOST_LOG(debug) << "Set hostAudioEnabled to: "sv << (host_audio_enabled ? "YES" : "NO");
 
-      if (config::audio.sink.empty()) {
+      const auto &target_sink = configured_sink();
+      if (target_sink.empty()) {
         // Use macOS system-wide audio tap
         BOOST_LOG(info) << "Using macOS system audio tap for capture."sv;
         BOOST_LOG(info) << "Sample rate: "sv << sample_rate << ", Frame size: "sv << frame_size << ", Channels: "sv << channels;
@@ -140,7 +141,7 @@ namespace platf {
         }
       } else {
         // Use specified macOS audio sink
-        const char *audio_sink = config::audio.sink.c_str();
+        const char *audio_sink = target_sink.c_str();
         BOOST_LOG(info) << "Using configured audio sink "sv << audio_sink << " for capture."sv;
 
         if (!request_microphone_permission()) {
@@ -196,8 +197,8 @@ namespace platf {
     return sinks;
   }
 
-  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
-    return std::make_unique<macos_audio_control_t>(keep_default);
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default, std::string configured_sink) {
+    return std::make_unique<macos_audio_control_t>(keep_default, std::move(configured_sink));
   }
 
 #ifdef SUNSHINE_TESTS

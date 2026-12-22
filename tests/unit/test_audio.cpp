@@ -167,9 +167,10 @@ namespace {
      * @param supports_keep Whether `supports_keep_default_sink()` returns true; false delegates to base.
      * @param set_sink_status Status returned from `set_sink()`.
      * @param keep_default Keep-default mode forwarded to `platf::audio_control_t`.
+     * @param configured_sink Configured sink forwarded to `platf::audio_control_t`.
      */
-    explicit fake_audio_control_t(bool supports_keep = false, int set_sink_status = 0, bool keep_default = false):
-        platf::audio_control_t(keep_default),
+    explicit fake_audio_control_t(bool supports_keep = false, int set_sink_status = 0, bool keep_default = false, std::string configured_sink = {}):
+        platf::audio_control_t(keep_default, std::move(configured_sink)),
         supports_keep_ {supports_keep},
         set_sink_status_ {set_sink_status} {
     }
@@ -291,12 +292,13 @@ static_assert(is_sunshine_virtual_sink(virtual_sink_surround51));
 static_assert(is_sunshine_virtual_sink(virtual_sink_surround71));
 static_assert(!is_sunshine_virtual_sink("alsa_output.pci-0000_00_1f.3.analog-stereo"));
 static_assert(!is_sunshine_virtual_sink(""));
-static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_stereo));
-static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround51));
-static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround71));
-static_assert(!should_acquire_virtual_sink_lease(false, true, virtual_sink_stereo));
-static_assert(!should_acquire_virtual_sink_lease(true, false, virtual_sink_stereo));
-static_assert(!should_acquire_virtual_sink_lease(true, true, "custom-sink"));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_stereo, true));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround51, true));
+static_assert(should_acquire_virtual_sink_lease(true, true, virtual_sink_surround71, true));
+static_assert(!should_acquire_virtual_sink_lease(true, true, virtual_sink_stereo, false));
+static_assert(!should_acquire_virtual_sink_lease(false, true, virtual_sink_stereo, true));
+static_assert(!should_acquire_virtual_sink_lease(true, false, virtual_sink_stereo, true));
+static_assert(!should_acquire_virtual_sink_lease(true, true, "custom-sink", true));
 
 /**
  * @brief Parameterized checks for pure capture routing decisions.
@@ -351,10 +353,11 @@ TEST(CaptureRoutingHelpersTest, NamesActionsAndEvaluatesLeaseEligibility) {
   EXPECT_TRUE(is_sunshine_virtual_sink("sink-sunshine-surround51"));
   EXPECT_TRUE(is_sunshine_virtual_sink("sink-sunshine-surround71"));
   EXPECT_FALSE(is_sunshine_virtual_sink("custom-sink"));
-  EXPECT_TRUE(should_acquire_virtual_sink_lease(true, true, "sink-sunshine-stereo"));
-  EXPECT_FALSE(should_acquire_virtual_sink_lease(false, true, "sink-sunshine-stereo"));
-  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, false, "sink-sunshine-stereo"));
-  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, true, "custom-sink"));
+  EXPECT_TRUE(should_acquire_virtual_sink_lease(true, true, "sink-sunshine-stereo", true));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, true, "sink-sunshine-stereo", false));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(false, true, "sink-sunshine-stereo", true));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, false, "sink-sunshine-stereo", true));
+  EXPECT_FALSE(should_acquire_virtual_sink_lease(true, true, "custom-sink", true));
 }
 
 /**
@@ -432,8 +435,9 @@ INSTANTIATE_TEST_SUITE_P(
  * @brief The NVI shell records successful selections, ignores failures, and leaves restore untouched.
  */
 TEST(BaseSinkRecordTest, RecordsSelectionsAndLeavesRestoreUntouched) {
-  fake_audio_control_t control {true, 0, true};
+  fake_audio_control_t control {true, 0, true, "pinned-sink"};
   EXPECT_TRUE(control.keep_default_sink());
+  EXPECT_EQ(control.configured_sink(), "pinned-sink");
   EXPECT_EQ(control.recorded_sink(), "");
   EXPECT_EQ(control.select_sink("recorded-sink", platf::sink_route_mode_e::capture_only), 0);
   EXPECT_EQ(control.recorded_sink(), "recorded-sink");

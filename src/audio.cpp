@@ -352,7 +352,7 @@ namespace audio {
     // The default sink has not been replaced yet.
     ctx.restore_sink = false;
 
-    if (!(ctx.control = platf::audio_control(config::audio.keep_default_sink))) {
+    if (!(ctx.control = platf::audio_control(config::audio.keep_default_sink, config::audio.sink))) {
       return 0;
     }
 

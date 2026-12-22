@@ -17,7 +17,6 @@
 #include <pulse/simple.h>
 
 // local includes
-#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/thread_safe.h"
@@ -331,12 +330,13 @@ namespace platf {
 
     public:
       /**
-       * @brief Construct a PulseAudio controller with the requested keep-default policy.
+       * @brief Construct a PulseAudio controller with the requested keep-default policy and configured sink.
        *
        * @param keep_default Whether host default audio state must remain untouched.
+       * @param configured_sink Configured `audio_sink` value, possibly empty.
        */
-      explicit server_t(bool keep_default = false) noexcept:
-          audio_control_t(keep_default) {
+      explicit server_t(bool keep_default = false, std::string configured_sink = {}) noexcept:
+          audio_control_t(keep_default, std::move(configured_sink)) {
       }
 
       loop_t loop;  ///< PulseAudio threaded mainloop instance.
@@ -600,7 +600,7 @@ namespace platf {
           ensure_sink(index.surround51, surround51_name, speaker::map_surround51.data(), static_cast<int>(speaker::map_surround51.size()), "surround-51", nullcount);
           ensure_sink(index.surround71, surround71_name, speaker::map_surround71.data(), static_cast<int>(speaker::map_surround71.size()), "surround-71", nullcount);
         } else {
-          ensure_pinned_sink(config::audio.sink, nullcount);
+          ensure_pinned_sink(configured_sink(), nullcount);
         }
 
         if (sink_name.empty()) {
@@ -682,7 +682,7 @@ namespace platf {
 
         alarm->wait();
         if (!monitor_name.empty()) {
-          BOOST_LOG(info) << "Found default monitor by name: "sv << monitor_name;
+          BOOST_LOG(info) << "Found monitor by name: "sv << monitor_name;
         }
         return monitor_name;
       }
@@ -706,7 +706,7 @@ namespace platf {
         // An attempt was made to always use default to match the switching mechanic,
         // but this happens right after the swap so the default returned by PA was not
         // the new one just set!
-        auto sink_name = config::audio.sink;
+        auto sink_name = configured_sink();
         if (sink_name.empty()) {
           sink_name = recorded_sink();
         }
@@ -904,8 +904,8 @@ namespace platf {
     return sinks;
   }
 
-  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
-    auto audio = std::make_unique<pa::server_t>(keep_default);
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default, std::string configured_sink) {
+    auto audio = std::make_unique<pa::server_t>(keep_default, std::move(configured_sink));
 
     if (audio->init()) {
       return nullptr;

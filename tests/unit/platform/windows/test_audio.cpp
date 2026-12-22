@@ -40,7 +40,7 @@ namespace platf::audio::tests {
   bool installs_steam_drivers(bool keep_default, bool install_requested);
   void reset_with_keep_default();
   bool sink_device_available(const std::string &sink, IMMDeviceEnumerator *device_enum);
-  std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum, bool keep_default = false);
+  std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum, bool keep_default = false, std::string configured_sink = {});
   bool microphone_available(const std::string &assigned_sink, const std::string &configured_sink, IMMDeviceEnumerator *device_enum);
   bool capture_follows_default_device(IMMDeviceEnumerator *device_enum, IMMDevice *capture_device);
   capture_e simulate_default_device_change(bool follows_default_device, bool install_callback, bool render_device_changed, int &callback_count);
@@ -344,7 +344,6 @@ class WindowsKeepDefaultTest: public testing::Test {
 protected:
   void SetUp() override {
     previous = config::audio;
-    config::audio.sink = "configured-id";
     config::audio.virtual_sink = "ignored-virtual-sink";
     policy_requests = 0;
     enumerator_requests = 0;
@@ -474,7 +473,7 @@ TEST_F(WindowsKeepDefaultTest, KeepsConfiguredSinkWhenDefaultUnavailable) {
   fake_device_enumerator_t enumerator {L"configured-id"};
   enumerator.get_default_status = E_FAIL;
 
-  const auto sinks = platf::audio::tests::reported_sinks(&enumerator, true);
+  const auto sinks = platf::audio::tests::reported_sinks(&enumerator, true, "configured-id");
 
   ASSERT_TRUE(sinks.has_value());
   EXPECT_EQ(sinks->host, "configured-id");
@@ -483,10 +482,9 @@ TEST_F(WindowsKeepDefaultTest, KeepsConfiguredSinkWhenDefaultUnavailable) {
 }
 
 TEST_F(WindowsKeepDefaultTest, EmptyConfigStillUsesDefaultEndpointAsHost) {
-  config::audio.sink.clear();
   fake_device_enumerator_t enumerator {L"endpoint-id"};
 
-  const auto sinks = platf::audio::tests::reported_sinks(&enumerator, true);
+  const auto sinks = platf::audio::tests::reported_sinks(&enumerator, true, "");
 
   ASSERT_TRUE(sinks.has_value());
   EXPECT_EQ(sinks->host, "endpoint-id");
@@ -494,18 +492,17 @@ TEST_F(WindowsKeepDefaultTest, EmptyConfigStillUsesDefaultEndpointAsHost) {
 }
 
 TEST_F(WindowsKeepDefaultTest, EmptyConfigWithoutDefaultReportsNoSink) {
-  config::audio.sink.clear();
   fake_device_enumerator_t enumerator {L"endpoint-id"};
   enumerator.get_default_status = E_FAIL;
 
-  EXPECT_FALSE(platf::audio::tests::reported_sinks(&enumerator, true).has_value());
+  EXPECT_FALSE(platf::audio::tests::reported_sinks(&enumerator, true, "").has_value());
 }
 
 TEST_F(WindowsKeepDefaultTest, DisabledModeWithoutDefaultReportsNoSink) {
   fake_device_enumerator_t enumerator {L"configured-id"};
   enumerator.get_default_status = E_FAIL;
 
-  EXPECT_FALSE(platf::audio::tests::reported_sinks(&enumerator, false).has_value());
+  EXPECT_FALSE(platf::audio::tests::reported_sinks(&enumerator, false, "configured-id").has_value());
 }
 
 TEST(WindowsAudioTest, DefaultCaptureSelectsDefaultEndpoint) {

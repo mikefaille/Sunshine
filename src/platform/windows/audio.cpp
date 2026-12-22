@@ -872,12 +872,13 @@ namespace platf::audio {
   class audio_control_t: public ::platf::audio_control_t {
   public:
     /**
-     * @brief Construct a Windows audio controller with the requested keep-default policy.
+     * @brief Construct a Windows audio controller with the requested keep-default policy and configured sink.
      *
      * @param keep_default Whether host default audio state must remain untouched.
+     * @param configured_sink Configured `audio_sink` value, possibly empty.
      */
-    explicit audio_control_t(bool keep_default = false) noexcept:
-        ::platf::audio_control_t(keep_default) {
+    explicit audio_control_t(bool keep_default = false, std::string configured_sink = {}) noexcept:
+        ::platf::audio_control_t(keep_default, std::move(configured_sink)) {
     }
 
     /**
@@ -894,9 +895,10 @@ namespace platf::audio {
         if (!device) {
           // Keep-default with a configured sink does not need a default: capture that
           // endpoint directly, but only when it resolves to an active device right now.
-          if (keep_default_sink() && !config::audio.sink.empty() && get_sink_device(config::audio.sink)) {
-            BOOST_LOG(warning) << "No default audio device available; capturing configured sink ["sv << config::audio.sink << ']';
-            sink.host = config::audio.sink;
+          const auto &target_sink = configured_sink();
+          if (keep_default_sink() && !target_sink.empty() && get_sink_device(target_sink)) {
+            BOOST_LOG(warning) << "No default audio device available; capturing configured sink ["sv << target_sink << ']';
+            sink.host = target_sink;
             return sink;
           }
           return std::nullopt;
@@ -1017,7 +1019,7 @@ namespace platf::audio {
 
       // Prefer the session's recorded sink; otherwise use the configured sink.
       const std::string recorded = recorded_sink();
-      const std::string requested_sink = recorded.empty() ? config::audio.sink : recorded;
+      const std::string requested_sink = recorded.empty() ? configured_sink() : recorded;
 
       // Capture the requested sink directly instead of relying on it being the default
       // render device, so that capture keeps working when the default device differs
@@ -1579,10 +1581,11 @@ namespace platf::audio {
      * @brief Exercise sink discovery without initializing Windows policy interfaces.
      * @param device_enum Device enumerator supplied by the test.
      * @param keep_default Whether host default audio state must remain untouched.
+     * @param configured_sink Configured `audio_sink` value, possibly empty.
      * @return Sinks reported by the production controller for the current configuration.
      */
-    std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum, bool keep_default = false) {
-      audio_control_t control {keep_default};
+    std::optional<sink_t> reported_sinks(IMMDeviceEnumerator *device_enum, bool keep_default = false, std::string configured_sink = {}) {
+      audio_control_t control {keep_default, std::move(configured_sink)};
       device_enum->AddRef();
       control.device_enum.reset(device_enum);
       return control.sink_info();
@@ -1686,16 +1689,14 @@ namespace platf::audio {
      * @return `true` when microphone initialization succeeds.
      */
     bool microphone_available(const std::string &assigned_sink, const std::string &configured_sink, IMMDeviceEnumerator *device_enum) {
-      audio_control_t control;
+      audio_control_t control {false, configured_sink};
       device_enum->AddRef();
       control.device_enum.reset(device_enum);
       if (!assigned_sink.empty()) {
         control.select_sink(assigned_sink, platf::sink_route_mode_e::capture_only);
       }
 
-      auto previous_configured_sink = std::exchange(config::audio.sink, configured_sink);
       auto microphone = control.microphone(nullptr, 2, 48000, 240, false, false);
-      config::audio.sink = std::move(previous_configured_sink);
       return static_cast<bool>(microphone);
     }
 
@@ -1781,8 +1782,8 @@ namespace platf {
     return std::nullopt;
   }
 
-  std::unique_ptr<audio_control_t> audio_control(bool keep_default) {
-    auto control = std::make_unique<audio::audio_control_t>(keep_default);
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default, std::string configured_sink) {
+    auto control = std::make_unique<audio::audio_control_t>(keep_default, std::move(configured_sink));
 
     if (control->init()) {
       return nullptr;
@@ -1808,7 +1809,7 @@ namespace platf {
 
     // If Steam Streaming Speakers are currently the default audio device,
     // change the default to something else (if another device is available).
-    audio::audio_control_t audio_ctrl {config::audio.keep_default_sink};
+    audio::audio_control_t audio_ctrl {config::audio.keep_default_sink, config::audio.sink};
     if (audio_ctrl.init() == 0) {
       audio_ctrl.reset_default_device();
     }

@@ -19,7 +19,6 @@
   #include <pulse/pulseaudio.h>
 
   // local includes
-  #include "src/config.h"
   #include "src/platform/common.h"
   #include "src/thread_safe.h"
 
@@ -196,29 +195,6 @@ TEST(LinuxAudioCallbackTest, GetMonitorNameReturnsEmptyWhenOperationUnavailable)
 
 namespace {
   /**
-   * @brief Restore the configured audio sink when a test scope ends.
-   */
-  class audio_sink_guard_t {
-  public:
-    /**
-     * @brief Save the current configured audio sink.
-     */
-    audio_sink_guard_t():
-        original_sink_ {config::audio.sink} {
-    }
-
-    /**
-     * @brief Restore the saved configured audio sink.
-     */
-    ~audio_sink_guard_t() {
-      config::audio.sink = original_sink_;
-    }
-
-  private:
-    std::string original_sink_;  ///< audio_sink value present before the test changed the setting.
-  };
-
-  /**
    * @brief Read-only PulseAudio sink-name probe that never loads modules.
    */
   struct sink_name_probe_t {
@@ -350,9 +326,6 @@ TEST(KeepDefaultSinkAudioTest, CaptureSinkKeepsHostDefaultSink) {
  * explicitly names one of the Sunshine null sinks.
  */
 TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
-  audio_sink_guard_t guard;
-  config::audio.sink.clear();
-
   auto control = platf::audio_control(true);
   if (!control) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
@@ -373,8 +346,9 @@ TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
       << "keep-default sink resolution created virtual sinks on an empty graph";
   }
 
-  config::audio.sink = "sunshine-test-non-virtual-sink";
-  auto after = control->sink_info();
+  auto non_virtual_control = platf::audio_control(true, "sunshine-test-non-virtual-sink");
+  ASSERT_TRUE(non_virtual_control);
+  auto after = non_virtual_control->sink_info();
   ASSERT_TRUE(after.has_value());
   EXPECT_EQ(after->host, baseline->host);
   EXPECT_EQ(after->null.has_value(), baseline->null.has_value());
@@ -384,16 +358,13 @@ TEST(KeepDefaultSinkAudioTest, NonVirtualSinkCreatesNoNullSinks) {
  * @brief Keep-default with a pinned Sunshine null sink must create only that layout.
  */
 TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
-  audio_sink_guard_t guard;
-
   const auto preexisting = list_sunshine_null_sinks();
   if (!preexisting.has_value() || !preexisting->empty()) {
     GTEST_SKIP() << "PulseAudio unavailable or Sunshine null sinks already exist";
   }
 
   for (const char *pinned : {"sink-sunshine-stereo", "sink-sunshine-surround51", "sink-sunshine-surround71"}) {
-    config::audio.sink = pinned;
-    auto control = platf::audio_control(true);
+    auto control = platf::audio_control(true, pinned);
     if (!control) {
       GTEST_SKIP() << "PulseAudio is unavailable in this environment";
     }
@@ -417,19 +388,16 @@ TEST(KeepDefaultSinkAudioTest, PinnedVirtualSinkCreatesOnlyPinnedLayout) {
  * @brief Keep-default mode must fail closed instead of falling back to the default capture source.
  */
 TEST(KeepDefaultSinkAudioTest, InvalidSinkFailsClosedInMicrophone) {
-  audio_sink_guard_t guard;
-
-  auto control = platf::audio_control(true);
-  if (!control) {
+  auto explicit_control = platf::audio_control(true, "sunshine-test-nonexistent-sink");
+  if (!explicit_control) {
     GTEST_SKIP() << "PulseAudio is unavailable in this environment";
   }
+  EXPECT_EQ(explicit_control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
 
-  config::audio.sink = "sunshine-test-nonexistent-sink";
-  EXPECT_EQ(control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
-
-  config::audio.sink.clear();
-  ASSERT_EQ(control->select_sink("sunshine-test-nonexistent-sink", platf::sink_route_mode_e::capture_only), 0);
-  EXPECT_EQ(control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
+  auto recorded_control = platf::audio_control(true);
+  ASSERT_TRUE(recorded_control);
+  ASSERT_EQ(recorded_control->select_sink("sunshine-test-nonexistent-sink", platf::sink_route_mode_e::capture_only), 0);
+  EXPECT_EQ(recorded_control->microphone(nullptr, 2, 48000, 240, false, false), nullptr);
 }
 
 TEST(NullSinkOwnershipTest, AdoptedSinksSurvivePeerTeardown) {

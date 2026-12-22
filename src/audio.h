@@ -119,6 +119,15 @@ namespace audio {
   }
 
   /**
+   * @brief Whether this platform manages PulseAudio/PipeWire virtual null sinks for pre-launch leases.
+   */
+#if defined(__linux__) || defined(__FreeBSD__)
+  inline constexpr bool supports_managed_virtual_sink_lease = true;  ///< Linux and FreeBSD create managed null sinks.
+#else
+  inline constexpr bool supports_managed_virtual_sink_lease = false;  ///< Non-PulseAudio backends skip pre-launch leasing.
+#endif
+
+  /**
    * @brief Decide whether app launch should pre-acquire a virtual-sink audio lease.
    *
    * Pre-warming the pinned `sink-sunshine-*` sink before spawning the application
@@ -129,14 +138,16 @@ namespace audio {
    * @param stream_audio Value of `config::audio.stream`.
    * @param keep_default_requested Value of `config::audio.keep_default_sink`.
    * @param config_sink Value of `config::audio.sink`.
+   * @param platform_supported Whether the current platform manages `sink-sunshine-*` null sinks.
    * @return True when app launch should acquire and hold an audio context lease.
    */
   [[nodiscard]] constexpr bool should_acquire_virtual_sink_lease(
     bool stream_audio,
     bool keep_default_requested,
-    std::string_view config_sink
+    std::string_view config_sink,
+    bool platform_supported = supports_managed_virtual_sink_lease
   ) noexcept {
-    return stream_audio && keep_default_requested && is_sunshine_virtual_sink(config_sink);
+    return platform_supported && stream_audio && keep_default_requested && is_sunshine_virtual_sink(config_sink);
   }
 
   /**

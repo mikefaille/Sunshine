@@ -951,12 +951,14 @@ namespace platf {
   class audio_control_t {
   public:
     /**
-     * @brief Construct an audio controller with the requested keep-default policy.
+     * @brief Construct an audio controller with the requested keep-default policy and configured sink.
      *
      * @param keep_default Whether host default audio state must remain untouched.
+     * @param configured_sink Configured `audio_sink` value, possibly empty.
      */
-    explicit audio_control_t(bool keep_default = false) noexcept:
-        keep_default_ {keep_default} {
+    explicit audio_control_t(bool keep_default = false, std::string configured_sink = {}) noexcept:
+        keep_default_ {keep_default},
+        configured_sink_ {std::move(configured_sink)} {
     }
 
     /**
@@ -966,6 +968,15 @@ namespace platf {
      */
     [[nodiscard]] bool keep_default_sink() const noexcept {
       return keep_default_;
+    }
+
+    /**
+     * @brief Return the configured `audio_sink` captured when constructing this controller.
+     *
+     * @return Configured sink name, possibly empty.
+     */
+    [[nodiscard]] const std::string &configured_sink() const noexcept {
+      return configured_sink_;
     }
 
     /**
@@ -1069,6 +1080,7 @@ namespace platf {
 
   private:
     bool keep_default_ = false;  ///< Whether host default audio state must remain untouched.
+    std::string configured_sink_;  ///< Configured `audio_sink` captured at construction time.
     mutable std::mutex capture_state_mutex_;  ///< Guards `recorded_sink_` against concurrent sessions.
     std::string recorded_sink_;  ///< Sink recorded for later consumption in microphone(), possibly empty.
   };
@@ -1132,9 +1144,10 @@ namespace platf {
    * @brief Create the platform audio controller.
    *
    * @param keep_default Whether host default audio state must remain untouched.
+   * @param configured_sink Configured `audio_sink` value, possibly empty.
    * @return Platform audio controller, or nullptr when audio control is unavailable.
    */
-  std::unique_ptr<audio_control_t> audio_control(bool keep_default = false);
+  std::unique_ptr<audio_control_t> audio_control(bool keep_default = false, std::string configured_sink = {});
 
   /**
    * @brief Get the display_t instance for the given hwdevice_type.
